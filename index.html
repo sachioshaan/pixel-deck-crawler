@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pixel Deck Crawler</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; background:#14101f; color:#f4ecd8; font-family:"Courier New",monospace; font-weight:bold;
+         display:flex; justify-content:center; min-height:100vh; }
+  canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
+  #game { width:min(960px,100vw); padding:10px; display:flex; flex-direction:column; gap:8px; }
+  #top { display:flex; justify-content:space-between; font-size:14px; color:#9a8fc0; }
+  #field { background:#241b3d; border:4px solid #5b4a8a; box-shadow:0 0 0 4px #14101f inset; height:300px;
+           display:flex; justify-content:space-around; align-items:flex-end; padding:20px 30px; position:relative; }
+  .unit { text-align:center; width:200px; }
+  .unit canvas { width:128px; height:128px; }
+  .unit.hit canvas { animation: shake .25s; }
+  @keyframes shake { 25%{transform:translateX(-8px)} 75%{transform:translateX(8px)} }
+  .bar { height:14px; background:#3a1d1d; border:2px solid #000; margin:4px 0; position:relative; }
+  .bar > i { display:block; height:100%; background:#d8453d; }
+  .bar > span { position:absolute; inset:0; font-size:10px; line-height:10px; text-shadow:1px 1px #000; }
+  .tags { font-size:12px; min-height:16px; }
+  .intent { font-size:13px; color:#ffd166; min-height:18px; }
+  #log { font-size:12px; color:#bfb3e6; height:34px; overflow:hidden; }
+  #hand { display:flex; justify-content:center; gap:8px; min-height:170px; flex-wrap:wrap; }
+  .card { width:130px; height:165px; background:#e8dcc0; color:#2a2038; border:4px solid #000; padding:6px;
+          cursor:pointer; position:relative; box-shadow:4px 4px 0 #000; transition:transform .08s; user-select:none; }
+  .card:hover { transform:translateY(-10px); }
+  .card.attack { background:#f0b7a4; } .card.skill { background:#a9d3ea; } .card.power { background:#c9e7a0; }
+  .card.off { opacity:.45; cursor:not-allowed; } .card.off:hover { transform:none; }
+  .card .cost { position:absolute; top:-10px; left:-10px; width:26px; height:26px; background:#3a6fd8; color:#fff;
+                border:3px solid #000; text-align:center; line-height:20px; font-size:14px; }
+  .card .name { text-align:center; font-size:13px; margin:6px 0 4px; }
+  .card canvas { width:64px; height:64px; display:block; margin:0 auto; background:#0003; }
+  .card .desc { font-size:11px; text-align:center; margin-top:6px; line-height:1.2; }
+  #bottom { display:flex; justify-content:space-between; align-items:center; }
+  #energy { font-size:20px; color:#7fb2ff; }
+  button { font:inherit; background:#5b4a8a; color:#fff; border:4px solid #000; padding:8px 16px; cursor:pointer;
+           box-shadow:4px 4px 0 #000; }
+  button:active { transform:translate(2px,2px); box-shadow:2px 2px 0 #000; }
+  #overlay { position:fixed; inset:0; background:#000c; display:none; flex-direction:column; align-items:center;
+             justify-content:center; gap:16px; text-align:center; padding:20px; }
+  #overlay h1 { font-size:32px; margin:0; color:#ffd166; }
+  #choices { display:flex; gap:14px; flex-wrap:wrap; justify-content:center; }
+</style>
+</head>
+<body>
+<div id="game">
+  <div id="top"><span id="floor"></span><span id="piles"></span></div>
+  <div id="field">
+    <div class="unit" id="pu"><div class="intent"></div><canvas id="pc" width="16" height="16"></canvas>
+      <div class="bar"><i></i><span></span></div><div class="tags"></div></div>
+    <div class="unit" id="eu"><div class="intent" id="intent"></div><canvas id="ec" width="16" height="16"></canvas>
+      <div class="bar"><i></i><span></span></div><div class="tags"></div></div>
+  </div>
+  <div id="log"></div>
+  <div id="hand"></div>
+  <div id="bottom"><span id="energy"></span><button id="end">End Turn</button></div>
+</div>
+<div id="overlay"></div>
+
+<script>
+// ---------- pixel art (each char = palette colour, '.' = transparent) ----------
+const PAL = {k:'#14101f',w:'#f4ecd8',r:'#d8453d',o:'#f08a3c',y:'#ffd166',g:'#6bbf59',d:'#2f7a3a',b:'#3a6fd8',
+  c:'#7fd6e8',p:'#8f5bd1',s:'#9aa3b5',S:'#5c6475',n:'#8a5a3a',m:'#e0a47a'};
+const ART = {
+  hero:["................","......SSSS......",".....SSSSSS.....",".....SmmmmS.....",".....SkmmkS.....",".....SmmmmS.....","......SSSS......",".....bbbbbb.....","..m.bbbyybbb.w..","..m.bbbbbbbbw...","..mmbbbbbbbw....","....bbbbbbb.....","....bb...bb.....","....bb...bb.....","....nn...nn.....","...nnn...nnn...."],
+  slime:["................","................","................","......gggg......","....gggggggg....","...gggggggggg...","..ggwkgggwkggg..","..ggkkgggkkggg..","..gggggggggggg..",".ggggggkkgggggg.",".gddgggggggggdg.",".gdddddddddddgg.","..dddddddddddd..","................","................","................"],
+  bat:["................","................","k..............k","kk....k..k....kk","kpk..kpkkpk..kpk","kppkkppppppkkppk","kpppppwppwpppppk",".kpppppppppppppk","..kkpppkkpppkkk.","....kpppppppk...",".....kk.kk.kk...","................","................","................","................","................"],
+  skel:["................",".....wwwwww.....","....wwwwwwww....","....wkkwwkkw....","....wkkwwkkw....",".....wwkkww.....","......wwww......",".....wwwwww.....","..s.w.wwww.w....","..s...wwww......","..s..wwwwww.....","..s...wwww......",".sss..w..w......","......w..w......",".....ww..ww.....","................"],
+  boss:["...r........r...","...rr......rr...","...rrrrrrrrrr...","..rrrrrrrrrrrr..","..rrywrrrrwyrr..","..rrykrrrrkyrr..","..rrrrrrrrrrrr..","..rrwwwwwwwwrr..","..rrwkwkwkwkrr..","...rrrrrrrrrr...","..pprrrrrrrrpp..",".pppprrrrrrpppp.",".pppp.rrrr.pppp.","......rrrr......","......rr.rr.....",".....rrr.rrr...."],
+  sword:["..............ww","............wwws","..........wwws..","........wwws....","..w....wwws.....","..ww..wwws......","...wwwwws.......","....wwws........","...yyws.........","..yyyy..........",".nyy............","nn..............","................","................","................","................"],
+  shield:["................","..bbbbbbbbbbbb..","..bwwwwbwwwwb..","..bwbbbbbbbwb..","..bwbbwwbbbwb..","..bwbbwwbbbwb..","..bwbbbbbbbwb..","...bwbbbbbwb...","...bwbbbbwb....","....bwbbwb.....",".....bwwb......","......bb.......","................","................","................","................"],
+  bolt:["................","........yyyy....",".......yyyy.....","......yyyy......",".....yyyy.......","....yyyyyyyy....","....yyyyyyy.....","........yyy.....",".......yyy......","......yyy.......",".....yy.........","....y...........","................","................","................","................"],
+  heart:["................","..rrr....rrr....",".rrrrr..rrrrr...","rrwrrrrrrrrrrr..","rrwrrrrrrrrrrr..","rrrrrrrrrrrrrr..",".rrrrrrrrrrrr...","..rrrrrrrrrr....","...rrrrrrrr.....","....rrrrrr......",".....rrrr.......","......rr........","................","................","................","................"],
+  flame:["................",".......o........","......oo........",".....ooo.o......",".....oyoooo.....","....ooyyyoo.....","...oooyyyooo....","...ooyyyyyoo....","...ooyywyyoo....","....ooyyyoo.....",".....oooooo.....","................","................","................","................","................"],
+  star:["................",".......y........","......yyy.......","......yyy.......","..yyyyyyyyyyy...","....yyyyyyy.....",".....yyyyy......","....yyyyyyy.....","....yyy.yyy.....","...yy.....yy....","................","................","................","................","................","................"],
+};
+function draw(cv, name) {
+  const g = cv.getContext('2d'); g.clearRect(0,0,16,16);
+  ART[name].forEach((row,y)=>[...row].forEach((ch,x)=>{ if(PAL[ch]){ g.fillStyle=PAL[ch]; g.fillRect(x,y,1,1);} }));
+}
+
+// ---------- data ----------
+const CARDS = {
+  strike:  {name:'Strike',  type:'attack', cost:1, art:'sword',  dmg:6,  desc:'Deal 6 damage.'},
+  defend:  {name:'Defend',  type:'skill',  cost:1, art:'shield', blk:5,  desc:'Gain 5 block.'},
+  bash:    {name:'Bash',    type:'attack', cost:2, art:'sword',  dmg:8, vuln:2, desc:'Deal 8 damage. Apply 2 Vulnerable.'},
+  cleave:  {name:'Heavy Hit',type:'attack',cost:2, art:'sword',  dmg:14, desc:'Deal 14 damage.'},
+  quick:   {name:'Quick Slash',type:'attack',cost:0,art:'bolt',  dmg:3,  desc:'Deal 3 damage.'},
+  twin:    {name:'Twin Strike',type:'attack',cost:1,art:'bolt',  dmg:5, hits:2, desc:'Deal 5 damage twice.'},
+  iron:    {name:'Iron Wall',type:'skill', cost:2, art:'shield', blk:12, desc:'Gain 12 block.'},
+  draw:    {name:'Insight', type:'skill',  cost:1, art:'star',   draw:2, desc:'Draw 2 cards.'},
+  heal:    {name:'Bandage', type:'skill',  cost:1, art:'heart',  heal:5, exhaust:true, desc:'Heal 5. Exhaust.'},
+  rage:    {name:'Rage',    type:'power',  cost:1, art:'flame',  str:2,  exhaust:true, desc:'Gain 2 Strength. Exhaust.'},
+  surge:   {name:'Surge',   type:'skill',  cost:0, art:'star',   energy:2, exhaust:true, desc:'Gain 2 energy. Exhaust.'},
+};
+const REWARD_POOL = ['bash','cleave','quick','twin','iron','draw','heal','rage','surge','bash','twin','iron'];
+const ENEMIES = [
+  {name:'Slime', art:'slime', hp:24, moves:[{atk:6},{atk:4},{blk:6}]},
+  {name:'Cave Bat', art:'bat', hp:22, moves:[{atk:4,hits:2},{atk:7},{atk:3,hits:3}]},
+  {name:'Skeleton', art:'skel', hp:36, moves:[{atk:9},{blk:8},{atk:6,weak:1}]},
+  {name:'Big Slime', art:'slime', hp:48, moves:[{atk:10},{blk:10},{atk:7,hits:2}]},
+  {name:'Demon Lord', art:'boss', hp:80, moves:[{atk:12},{atk:6,hits:2},{str:2},{atk:16},{blk:14}]},
+];
+
+// ---------- state ----------
+let S;
+const $ = id => document.getElementById(id);
+const shuffle = a => { for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; };
+
+function newRun() {
+  S = { floor:0, php:40, pmax:40, deck:[...Array(5).fill('strike'),...Array(4).fill('defend'),'bash'], over:false };
+  startBattle();
+}
+function startBattle() {
+  const t = ENEMIES[S.floor];
+  S.enemy = {...t, hp:t.hp, max:t.hp, blk:0, vuln:0, weak:0, str:0, idx:0};
+  S.p = {blk:0, str:0, vuln:0, weak:0, energy:3};
+  S.draw = shuffle([...S.deck]); S.discard = []; S.hand = []; S.busy = false;
+  log(`A ${t.name} appears!`);
+  startTurn();
+}
+function startTurn() {
+  S.p.blk = 0; S.p.energy = 3; S.enemy.blk = 0;
+  drawCards(5); render();
+}
+function drawCards(n) {
+  while(n-- > 0) {
+    if(!S.draw.length) { S.draw = shuffle(S.discard); S.discard = []; }
+    if(!S.draw.length) break;
+    S.hand.push(S.draw.pop());
+  }
+}
+
+// ---------- combat ----------
+function dmgCalc(base, from, to) {
+  let d = base + from.str;
+  if(from.weak > 0) d = Math.floor(d*0.75);
+  if(to.vuln > 0) d = Math.floor(d*1.5);
+  return Math.max(0,d);
+}
+function hurt(target, amount, isPlayer) {
+  const absorbed = Math.min(target.blk, amount);
+  target.blk -= absorbed; amount -= absorbed;
+  if(isPlayer) S.php -= amount; else target.hp -= amount;
+  const el = $(isPlayer ? 'pu' : 'eu'); el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit');
+}
+function playCard(i) {
+  if(S.busy || S.over) return;
+  const id = S.hand[i], c = CARDS[id];
+  if(c.cost > S.p.energy) return;
+  S.p.energy -= c.cost; S.hand.splice(i,1);
+  const e = S.enemy;
+  if(c.dmg) for(let h=0; h<(c.hits||1); h++) hurt(e, dmgCalc(c.dmg, S.p, e), false);
+  if(c.vuln) e.vuln += c.vuln;
+  if(c.blk) S.p.blk += c.blk;
+  if(c.heal) S.php = Math.min(S.pmax, S.php + c.heal);
+  if(c.str) S.p.str += c.str;
+  if(c.energy) S.p.energy += c.energy;
+  if(c.draw) drawCards(c.draw);
+  if(!c.exhaust) S.discard.push(id);
+  log(`You play ${c.name}.`);
+  if(e.hp <= 0) return win();
+  render();
+}
+function enemyMove() { const e=S.enemy; return e.moves[e.idx % e.moves.length]; }
+function endTurn() {
+  if(S.busy || S.over) return;
+  S.busy = true;
+  S.discard.push(...S.hand); S.hand = [];
+  render();
+  setTimeout(() => {
+    const e = S.enemy, m = enemyMove();
+    if(m.blk) e.blk += m.blk;
+    if(m.str) e.str += m.str;
+    if(m.atk) for(let h=0; h<(m.hits||1); h++) hurt(S.p, dmgCalc(m.atk, e, S.p), true);
+    if(m.weak) S.p.weak += m.weak;
+    log(`${e.name} ${m.atk?'attacks':m.blk?'defends':'powers up'}!`);
+    e.idx++;
+    if(S.php <= 0) { S.php = 0; render(); return lose(); }
+    [e,S.p].forEach(u => { if(u.vuln>0) u.vuln--; if(u.weak>0) u.weak--; });
+    S.busy = false; startTurn();
+  }, 600);
+}
+
+// ---------- screens ----------
+function win() {
+  S.over = true; render();
+  if(S.floor === ENEMIES.length-1) {
+    return overlay(`<h1>VICTORY!</h1><div>You cleared the dungeon with ${S.deck.length} cards.</div><button onclick="newRun()">Play Again</button>`);
+  }
+  S.php = Math.min(S.pmax, S.php + 8);
+  const picks = shuffle([...new Set(REWARD_POOL)]).slice(0,3);
+  overlay(`<h1>Floor cleared!</h1><div>Healed 8 HP. Pick a card to add to your deck:</div><div id="choices"></div><button onclick="nextFloor()">Skip</button>`);
+  picks.forEach(id => { const el = cardEl(id, true); el.onclick = () => { S.deck.push(id); nextFloor(); }; $('choices').appendChild(el); });
+}
+function nextFloor() { S.floor++; overlay(null); startBattle(); }
+function lose() {
+  S.over = true;
+  overlay(`<h1 style="color:#d8453d">YOU DIED</h1><div>Reached floor ${S.floor+1} of ${ENEMIES.length}.</div><button onclick="newRun()">Try Again</button>`);
+}
+function overlay(html) {
+  const o = $('overlay');
+  if(html === null) { o.style.display='none'; return; }
+  o.innerHTML = html; o.style.display='flex';
+}
+
+// ---------- rendering ----------
+function cardEl(id, always) {
+  const c = CARDS[id], el = document.createElement('div');
+  el.className = `card ${c.type}` + (!always && c.cost > S.p.energy ? ' off' : '');
+  el.innerHTML = `<div class="cost">${c.cost}</div><div class="name">${c.name}</div><canvas width="16" height="16"></canvas><div class="desc">${c.desc}</div>`;
+  draw(el.querySelector('canvas'), c.art);
+  return el;
+}
+function unitUI(id, hp, max, blk, tags) {
+  const u = $(id);
+  u.querySelector('.bar > i').style.width = Math.max(0, hp/max*100) + '%';
+  u.querySelector('.bar > span').textContent = `${Math.max(0,hp)}/${max}` + (blk ? `  [${blk} blk]` : '');
+  u.querySelector('.tags').textContent = tags;
+}
+function tagStr(u) {
+  return [u.str?`STR ${u.str}`:'', u.vuln>0?`Vulnerable ${u.vuln}`:'', u.weak>0?`Weak ${u.weak}`:''].filter(Boolean).join('  ');
+}
+function render() {
+  const e = S.enemy;
+  $('floor').textContent = `Floor ${S.floor+1}/${ENEMIES.length} - ${e.name}`;
+  $('piles').textContent = `Draw ${S.draw.length}  Discard ${S.discard.length}  Deck ${S.deck.length}`;
+  draw($('ec'), e.art); draw($('pc'), 'hero');
+  unitUI('pu', S.php, S.pmax, S.p.blk, tagStr(S.p));
+  unitUI('eu', e.hp, e.max, e.blk, tagStr(e));
+  const m = enemyMove(), parts = [];
+  if(m.atk) parts.push(`Attack ${dmgCalc(m.atk,e,S.p)}${m.hits?' x'+m.hits:''}`);
+  if(m.blk) parts.push(`Block ${m.blk}`);
+  if(m.str) parts.push(`+${m.str} STR`);
+  if(m.weak) parts.push('Weaken');
+  $('intent').textContent = S.over ? '' : 'Next: ' + parts.join(', ');
+  $('energy').textContent = `Energy ${S.p.energy}/3`;
+  const hand = $('hand'); hand.innerHTML = '';
+  S.hand.forEach((id,i) => { const el = cardEl(id); el.onclick = () => playCard(i); hand.appendChild(el); });
+}
+function log(t) { $('log').textContent = t; }
+
+$('end').onclick = endTurn;
+document.addEventListener('keydown', ev => {
+  if(ev.key === 'Enter') endTurn();
+  const n = parseInt(ev.key); if(n>=1 && n<=S.hand.length) playCard(n-1);
+});
+newRun();
+</script>
+</body>
+</html>
