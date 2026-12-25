@@ -118,7 +118,7 @@ function startBattle() {
   const t = ENEMIES[S.floor];
   S.enemy = {...t, hp:t.hp, max:t.hp, blk:0, vuln:0, weak:0, str:0, idx:0};
   S.p = {blk:0, str:0, vuln:0, weak:0, energy:3};
-  S.draw = shuffle([...S.deck]); S.discard = []; S.hand = []; S.busy = false;
+  S.draw = shuffle([...S.deck]); S.discard = []; S.hand = []; S.busy = false; S.over = false;
   log(`A ${t.name} appears!`);
   startTurn();
 }
